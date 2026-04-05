@@ -1,0 +1,9 @@
+.DS_Store
+node_modules/
+dist/
+.vite/
+venv/
+__pycache__/
+*.pyc
+backend/data/mobile_rooms.json
+backend/data/llm_keys/*.json
