@@ -58,7 +58,7 @@ AVAILABLE_PROVIDERS: List[Dict[str, Any]] = [
         "id": "groq",
         "name": "Groq",
         "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"],
-        "default_model": "llama-3.3-70b-versatile",
+        "default_model": "llama-3.1-8b-instant",
         "api_style": "openai",
         "icon": "⚡",
         "docs_url": "https://console.groq.com/docs",

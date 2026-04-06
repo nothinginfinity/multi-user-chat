@@ -259,7 +259,7 @@ export function MobileRoomPage() {
     }
   };
 
-  const inviteUrl = inviteCode ? `${window.location.origin}/invite/${inviteCode}` : null;
+  const inviteUrl = inviteCode ? `${window.location.origin}/join/${encodeURIComponent(inviteCode)}` : null;
 
   const handleCopyInvite = async () => {
     if (!inviteUrl) {

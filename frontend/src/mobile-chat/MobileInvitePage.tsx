@@ -4,9 +4,14 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { acceptMobileInvite, previewMobileInvite } from './api';
 import type { InvitePreviewResponse } from './types';
 
-export function MobileInvitePage() {
+interface MobileInvitePageProps {
+  codeOverride?: string;
+}
+
+export function MobileInvitePage({ codeOverride }: MobileInvitePageProps) {
   const navigate = useNavigate();
   const { code } = useParams<{ code: string }>();
+  const resolvedCode = codeOverride || code;
   const [preview, setPreview] = useState<InvitePreviewResponse | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [loading, setLoading] = useState(true);
@@ -17,14 +22,14 @@ export function MobileInvitePage() {
     let cancelled = false;
 
     async function loadPreview() {
-      if (!code) {
+      if (!resolvedCode) {
         setError('Missing invite code');
         setLoading(false);
         return;
       }
 
       try {
-        const result = await previewMobileInvite(code);
+        const result = await previewMobileInvite(resolvedCode);
         if (!cancelled) {
           setPreview(result);
         }
@@ -43,10 +48,10 @@ export function MobileInvitePage() {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [resolvedCode]);
 
   const handleJoin = async () => {
-    if (!code || !displayName.trim()) {
+    if (!resolvedCode || !displayName.trim()) {
       setError('Add your display name to continue');
       return;
     }
@@ -55,7 +60,7 @@ export function MobileInvitePage() {
     setError(null);
 
     try {
-      const result = await acceptMobileInvite(code, displayName.trim());
+      const result = await acceptMobileInvite(resolvedCode, displayName.trim());
       sessionStorage.setItem(`mobile-room-token:${result.room.room_id}`, result.participant_token);
       navigate(`/rooms/${result.room.room_id}`);
     } catch (err) {

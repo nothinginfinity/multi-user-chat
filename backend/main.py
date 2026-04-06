@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 from src.llm_runtime import generate_room_reply
 from src.llm_providers import router as llm_providers_router
@@ -222,3 +225,200 @@ async def mobile_room_websocket(
                     },
                 },
             )
+
+
+FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+FRONTEND_ASSETS = FRONTEND_DIST / "assets"
+
+if FRONTEND_ASSETS.exists():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS), name="frontend-assets")
+
+
+@app.get("/join/{invite_code}", include_in_schema=False)
+async def join_page(invite_code: str) -> HTMLResponse:
+    preview = mobile_room_service.preview_invite(invite_code)
+    if not preview:
+        return HTMLResponse(
+            """
+            <!doctype html>
+            <html lang="en">
+              <head>
+                <meta charset="UTF-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <title>Invite unavailable</title>
+                <style>
+                  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #0f172a; color: white; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; }
+                  .card { width:min(92vw, 420px); background: rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.12); border-radius:24px; padding:24px; }
+                  p { color:#cbd5e1; line-height:1.5; }
+                </style>
+              </head>
+              <body>
+                <div class="card">
+                  <h1>Invite unavailable</h1>
+                  <p>This invite is missing, expired, or revoked.</p>
+                </div>
+              </body>
+            </html>
+            """,
+            status_code=404,
+        )
+
+    room_title = preview.room_title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    room_topic = preview.room_topic.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    host_name = preview.host_name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    html = f"""
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Join room</title>
+        <style>
+          body {{
+            font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+            background: linear-gradient(180deg, #0f172a 0%, #111827 100%);
+            color: white;
+            min-height: 100vh;
+            margin: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+          }}
+          .card {{
+            width: min(92vw, 440px);
+            background: rgba(255,255,255,.05);
+            border: 1px solid rgba(255,255,255,.12);
+            border-radius: 28px;
+            padding: 24px;
+            box-shadow: 0 20px 60px rgba(0,0,0,.35);
+          }}
+          h1 {{ margin: 12px 0 8px; font-size: 32px; line-height: 1.1; }}
+          p {{ color: #cbd5e1; line-height: 1.6; }}
+          .label {{ font-size: 12px; text-transform: uppercase; letter-spacing: .2em; color: #5eead4; }}
+          .panel {{ margin-top: 18px; border: 1px solid rgba(255,255,255,.10); border-radius: 20px; padding: 16px; background: rgba(2,6,23,.45); }}
+          input {{
+            width: 100%;
+            box-sizing: border-box;
+            margin-top: 8px;
+            padding: 14px 16px;
+            border-radius: 18px;
+            border: 1px solid rgba(255,255,255,.12);
+            background: rgba(2,6,23,.75);
+            color: white;
+            font-size: 16px;
+          }}
+          button {{
+            width: 100%;
+            margin-top: 16px;
+            padding: 15px 16px;
+            border: 0;
+            border-radius: 18px;
+            background: #2dd4bf;
+            color: #06202a;
+            font-size: 16px;
+            font-weight: 700;
+          }}
+          .status {{ margin-top: 14px; font-size: 14px; color: #cbd5e1; }}
+          .error {{ color: #fecaca; }}
+        </style>
+      </head>
+      <body>
+        <div class="card">
+          <div class="label">Join room</div>
+          <h1>{room_title}</h1>
+          <p>{room_topic}</p>
+
+          <div class="panel">
+            <div class="label" style="color:#94a3b8;">Hosted by</div>
+            <div style="margin-top:10px;font-size:20px;font-weight:600;">{host_name}</div>
+            <div style="margin-top:6px;color:#94a3b8;">Invite code {invite_code}</div>
+          </div>
+
+          <div class="panel">
+            <label for="displayName" style="font-size:14px;color:#e2e8f0;">Display name</label>
+            <input id="displayName" type="text" placeholder="Your name in the room" />
+            <button id="joinButton">Join room</button>
+            <div id="status" class="status"></div>
+          </div>
+        </div>
+
+        <script>
+          const button = document.getElementById('joinButton');
+          const input = document.getElementById('displayName');
+          const status = document.getElementById('status');
+
+          async function joinRoom() {{
+            const displayName = input.value.trim();
+            if (!displayName) {{
+              status.textContent = 'Add your display name to continue.';
+              status.className = 'status error';
+              return;
+            }}
+
+            button.disabled = true;
+            button.textContent = 'Joining...';
+            status.textContent = '';
+            status.className = 'status';
+
+            try {{
+              const response = await fetch('/api/v1/mobile-rooms/invites/{invite_code}/accept', {{
+                method: 'POST',
+                headers: {{ 'Content-Type': 'application/json' }},
+                body: JSON.stringify({{ display_name: displayName }})
+              }});
+              const data = await response.json();
+              if (!response.ok) {{
+                throw new Error(data.detail || 'Failed to join room');
+              }}
+              const nextUrl = `/?room_id=${{encodeURIComponent(data.room.room_id)}}&participant_token=${{encodeURIComponent(data.participant_token)}}`;
+              window.location.href = nextUrl;
+            }} catch (error) {{
+              status.textContent = error instanceof Error ? error.message : 'Failed to join room';
+              status.className = 'status error';
+              button.disabled = false;
+              button.textContent = 'Join room';
+            }}
+          }}
+
+          button.addEventListener('click', joinRoom);
+          input.addEventListener('keydown', (event) => {{
+            if (event.key === 'Enter') {{
+              joinRoom();
+            }}
+          }});
+        </script>
+      </body>
+    </html>
+    """
+    return HTMLResponse(html)
+
+
+@app.get("/diag", include_in_schema=False)
+async def diagnostic_page() -> HTMLResponse:
+    return HTMLResponse(
+        """
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <title>Diagnostic</title>
+          </head>
+          <body style="margin:0;padding:24px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#ffffff;color:#111111;">
+            <h1 style="margin:0 0 12px 0;">multi-user-chat diagnostic</h1>
+            <p style="margin:0 0 12px 0;">If you can read this on phone 2, the phone can render plain HTML from this Mac.</p>
+            <p style="margin:0;">Backend time: served from port 8010.</p>
+          </body>
+        </html>
+        """
+    )
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def frontend_app(full_path: str) -> FileResponse:
+    index_path = FRONTEND_DIST / "index.html"
+    if index_path.exists():
+        return FileResponse(index_path)
+    raise FileNotFoundError("Frontend build not found. Run the frontend build first.")
