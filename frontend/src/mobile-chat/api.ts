@@ -8,7 +8,19 @@ import type {
   MobileRoomTimelineResponse,
 } from './types';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+function getDefaultApiBase(): string {
+  if (typeof window === 'undefined') {
+    return 'http://127.0.0.1:8010';
+  }
+
+  return `${window.location.protocol}//${window.location.hostname}:8010`;
+}
+
+export const API_BASE = import.meta.env.VITE_API_URL || getDefaultApiBase();
+
+export function getWebSocketBase(): string {
+  return API_BASE.replace(/^http/, 'ws');
+}
 
 async function parseJson<T>(response: Response): Promise<T> {
   const data = await response.json();
@@ -24,6 +36,8 @@ export async function createMobileRoom(payload: {
   topic: string;
   host_name: string;
   agent_name: string;
+  llm_provider?: string;
+  llm_model?: string;
 }): Promise<CreateMobileRoomResponse> {
   const response = await fetch(`${API_BASE}/api/v1/mobile-rooms`, {
     method: 'POST',

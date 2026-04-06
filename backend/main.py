@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
 
+from src.llm_runtime import generate_room_reply
 from src.llm_providers import router as llm_providers_router
 from src.mobile_rooms import mobile_room_service
 from src.mobile_rooms.routes import router as mobile_rooms_router
@@ -53,6 +55,16 @@ async def _broadcast_room_event(
 
     for participant_id in stale_participants:
         room_sockets.pop(participant_id, None)
+
+
+def _resolve_primary_agent_id(room_id: str) -> Optional[str]:
+    snapshot = mobile_room_service.get_snapshot(room_id)
+    if not snapshot:
+        return None
+    if snapshot.room.pinned_agent_ids:
+        return snapshot.room.pinned_agent_ids[0]
+    agent = next((entry for entry in snapshot.room.participants if entry.kind == "agent"), None)
+    return agent.participant_id if agent else None
 
 
 @app.websocket("/ws/mobile-rooms/{room_id}")
@@ -134,6 +146,34 @@ async def mobile_room_websocket(
                         "payload": {"message": message.model_dump(mode="json")},
                     },
                 )
+
+                if participant.kind == "human" and visibility == "all":
+                    snapshot = mobile_room_service.get_snapshot(room_id)
+                    timeline = mobile_room_service.get_timeline(room_id, after_seq=0)
+                    agent_id = _resolve_primary_agent_id(room_id)
+                    if snapshot and timeline and agent_id:
+                        reply = await asyncio.to_thread(generate_room_reply, snapshot.room, timeline.messages)
+                        if reply:
+                            agent_message = mobile_room_service.append_message(
+                                room_id=room_id,
+                                participant_id=agent_id,
+                                body=reply,
+                                visibility="all",
+                                metadata={
+                                    "transport": "llm",
+                                    "provider": snapshot.room.llm_provider,
+                                    "model": snapshot.room.llm_model,
+                                },
+                            )
+                            if agent_message:
+                                await _broadcast_room_event(
+                                    room_id,
+                                    {
+                                        "type": "message.created",
+                                        "room_id": room_id,
+                                        "payload": {"message": agent_message.model_dump(mode="json")},
+                                    },
+                                )
 
             elif event_type == "presence.heartbeat":
                 snapshot = mobile_room_service.get_snapshot(room_id)

@@ -7,6 +7,8 @@ from threading import RLock
 from typing import Dict, List, Optional, Tuple
 from uuid import uuid4
 
+from src.llm_providers import get_default_provider
+
 from .models import (
     AcceptMobileRoomInviteResponse,
     CreateMobileRoomRequest,
@@ -42,6 +44,9 @@ class MobileRoomService:
             agent_id = f"agent_{uuid4().hex[:8]}"
             invite_code = self._generate_invite_code()
             host_token = self._generate_token()
+            default_provider = get_default_provider()
+            room_provider = (payload.llm_provider or (default_provider or {}).get("id") or "").strip() or None
+            room_model = (payload.llm_model or (default_provider or {}).get("default_model") or "").strip() or None
 
             host = MobileRoomParticipant(
                 participant_id=host_id,
@@ -69,6 +74,8 @@ class MobileRoomService:
                 host_participant_id=host_id,
                 participants=[host, agent],
                 pinned_agent_ids=[agent_id],
+                llm_provider=room_provider,
+                llm_model=room_model,
             )
 
             self._rooms[room_id] = room

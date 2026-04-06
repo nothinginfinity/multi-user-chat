@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import {
+  getWebSocketBase,
   createMobileRoomInvite,
   getMobileLlmProviders,
   getMobileRoom,
@@ -19,11 +20,6 @@ import type {
 } from './types';
 
 const PANEL_TABS = ['People', 'Model', 'Artifacts', 'Case', 'Team'] as const;
-const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
-
-function getWebSocketBase(): string {
-  return API_BASE.replace(/^http/, 'ws');
-}
 
 function dedupeMessages(messages: MobileRoomMessage[]): MobileRoomMessage[] {
   const seen = new Map<string, MobileRoomMessage>();
@@ -53,6 +49,8 @@ export function MobileRoomPage() {
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [llmBusy, setLlmBusy] = useState(false);
   const [llmStatus, setLlmStatus] = useState<string | null>(null);
+  const [inviteStatus, setInviteStatus] = useState<string | null>(null);
+  const [connectionNotice, setConnectionNotice] = useState<string | null>(null);
   const participantToken = roomId ? sessionStorage.getItem(`mobile-room-token:${roomId}`) : null;
 
   useEffect(() => {
@@ -133,6 +131,12 @@ export function MobileRoomPage() {
   }, [llmProviders, selectedProvider, snapshot]);
 
   useEffect(() => {
+    if (snapshot && !snapshot.room.llm_provider && activeTab === 'People') {
+      setActiveTab('Model');
+    }
+  }, [activeTab, snapshot]);
+
+  useEffect(() => {
     if (!selectedProvider) {
       return;
     }
@@ -141,6 +145,9 @@ export function MobileRoomPage() {
       return;
     }
     const preferredModel = snapshot?.room.llm_provider === selectedProvider ? snapshot.room.llm_model : null;
+    if (selectedModel && provider.models.includes(selectedModel) && !preferredModel) {
+      return;
+    }
     const nextModel = preferredModel || provider.default_model || provider.models[0] || '';
     if (nextModel && nextModel !== selectedModel) {
       setSelectedModel(nextModel);
@@ -155,9 +162,11 @@ export function MobileRoomPage() {
     const socket = new WebSocket(`${getWebSocketBase()}/ws/mobile-rooms/${roomId}?participant_token=${participantToken}`);
     socketRef.current = socket;
     setConnectionState('connecting');
+    setConnectionNotice(null);
 
     socket.onopen = () => {
       setConnectionState('connected');
+      setConnectionNotice(null);
       heartbeatRef.current = window.setInterval(() => {
         socket.send(JSON.stringify({ type: 'presence.heartbeat' }));
       }, 15000);
@@ -200,7 +209,7 @@ export function MobileRoomPage() {
         }
       } else if (roomEvent.type === 'error') {
         const message = typeof roomEvent.payload?.message === 'string' ? roomEvent.payload.message : 'WebSocket error';
-        setError(message);
+        setConnectionNotice(message);
       }
     };
 
@@ -209,11 +218,12 @@ export function MobileRoomPage() {
       if (heartbeatRef.current) {
         window.clearInterval(heartbeatRef.current);
       }
+      setConnectionNotice('Live room disconnected. Reopen the room or refresh to reconnect.');
     };
 
     socket.onerror = () => {
       setConnectionState('disconnected');
-      setError('Live room connection failed');
+      setConnectionNotice('Live room connection failed. Refresh to reconnect.');
     };
 
     return () => {
@@ -232,6 +242,7 @@ export function MobileRoomPage() {
 
     setCreatingInvite(true);
     setError(null);
+    setInviteStatus(null);
 
     try {
       const invite = await createMobileRoomInvite({
@@ -240,10 +251,63 @@ export function MobileRoomPage() {
       });
       sessionStorage.setItem(`mobile-room-invite:${snapshot.room.room_id}`, invite.invite_code);
       setInviteCode(invite.invite_code);
+      setInviteStatus('Invite link refreshed.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create invite');
     } finally {
       setCreatingInvite(false);
+    }
+  };
+
+  const inviteUrl = inviteCode ? `${window.location.origin}/invite/${inviteCode}` : null;
+
+  const handleCopyInvite = async () => {
+    if (!inviteUrl) {
+      return;
+    }
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(inviteUrl);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = inviteUrl;
+        textarea.setAttribute('readonly', 'true');
+        textarea.style.position = 'absolute';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.select();
+        textarea.setSelectionRange(0, textarea.value.length);
+        const copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (!copied) {
+          throw new Error('copy failed');
+        }
+      }
+      setInviteStatus('Invite link copied.');
+    } catch {
+      setInviteStatus('Copy failed on this device.');
+    }
+  };
+
+  const handleShareInvite = async () => {
+    if (!inviteUrl) {
+      return;
+    }
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: snapshot?.room.title || 'Join room',
+          text: `Join ${snapshot?.room.title || 'my room'}`,
+          url: inviteUrl,
+        });
+        setInviteStatus('Invite link shared.');
+        return;
+      }
+      await handleCopyInvite();
+    } catch {
+      setInviteStatus('Share cancelled.');
     }
   };
 
@@ -323,7 +387,7 @@ export function MobileRoomPage() {
     );
   }
 
-  if (error || !snapshot) {
+  if (!snapshot) {
     return (
       <div className="min-h-screen bg-slate-950 text-white">
         <div className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
@@ -339,10 +403,16 @@ export function MobileRoomPage() {
   }
 
   const selectedProviderInfo = llmProviders.find((provider) => provider.id === selectedProvider) || null;
-  const statusMessage = error || llmStatus;
+  const roomProviderInfo = snapshot.room.llm_provider
+    ? llmProviders.find((provider) => provider.id === snapshot.room.llm_provider) || null
+    : null;
+  const roomHasKey = roomProviderInfo?.has_org_key || false;
+  const statusMessage = error || connectionNotice || llmStatus;
   const statusClassName = error
     ? 'border-rose-400/30 bg-rose-500/10 text-rose-200'
-    : 'border-cyan-300/30 bg-cyan-400/10 text-cyan-100';
+    : connectionNotice
+      ? 'border-amber-300/30 bg-amber-400/10 text-amber-100'
+      : 'border-cyan-300/30 bg-cyan-400/10 text-cyan-100';
 
   return (
     <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(245,158,11,0.18),_transparent_30%),linear-gradient(180deg,_#0b1120_0%,_#111827_100%)] text-white">
@@ -373,6 +443,32 @@ export function MobileRoomPage() {
                   {snapshot.room.llm_provider} • {snapshot.room.llm_model}
                 </p>
               )}
+            </div>
+          </div>
+
+          <div className="mt-4 rounded-3xl border border-white/10 bg-slate-950/50 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs uppercase tracking-[0.25em] text-slate-400">AI status</p>
+                <p className="mt-1 text-lg font-semibold text-white">
+                  {snapshot.room.llm_provider && snapshot.room.llm_model
+                    ? `${snapshot.room.llm_provider} • ${snapshot.room.llm_model}`
+                    : 'No room model selected'}
+                </p>
+                <p className="mt-1 text-sm text-slate-300">
+                  {snapshot.room.llm_provider
+                    ? roomHasKey
+                      ? 'Host key is ready. Guests can chat with the AI in this room.'
+                      : 'Pick the Model tab and save a host key to make AI replies live.'
+                    : 'Choose a provider and model for this room.'}
+                </p>
+              </div>
+              <button
+                onClick={() => setActiveTab('Model')}
+                className="rounded-2xl border border-cyan-300/30 bg-cyan-400/10 px-4 py-3 text-sm font-semibold text-cyan-100"
+              >
+                {snapshot.room.llm_provider ? 'Adjust AI' : 'Set up AI'}
+              </button>
             </div>
           </div>
 
@@ -408,9 +504,29 @@ export function MobileRoomPage() {
               </button>
             </div>
             {inviteCode && (
-              <p className="mt-3 text-sm text-slate-400">
-                Join path: <span className="text-slate-200">/invite/{inviteCode}</span>
-              </p>
+              <div className="mt-3 space-y-3">
+                <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
+                  <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Join link</p>
+                  <p className="mt-2 break-all text-sm text-slate-200">{inviteUrl}</p>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    onClick={handleShareInvite}
+                    className="rounded-2xl bg-teal-400 px-4 py-3 text-sm font-semibold text-slate-950"
+                  >
+                    Share link
+                  </button>
+                  <button
+                    onClick={handleCopyInvite}
+                    className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm font-semibold text-white"
+                  >
+                    Copy link
+                  </button>
+                </div>
+                {inviteStatus && (
+                  <p className="text-sm text-slate-400">{inviteStatus}</p>
+                )}
+              </div>
             )}
           </div>
         </div>

@@ -89,6 +89,8 @@ async def update_mobile_room_llm_config(
     if not resolved:
         raise HTTPException(status_code=403, detail="Invalid participant token")
     _, participant = resolved
+    if participant.role != "host":
+        raise HTTPException(status_code=403, detail="Only the host can change room model settings")
     room = mobile_room_service.update_llm_config(room_id, participant.participant_id, payload.provider, payload.model)
     if not room:
         raise HTTPException(status_code=404, detail="Mobile room not found")

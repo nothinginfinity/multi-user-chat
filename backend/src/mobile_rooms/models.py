@@ -73,6 +73,8 @@ class CreateMobileRoomRequest(BaseModel):
     topic: str = Field(..., min_length=3, max_length=280)
     host_name: str = Field(..., min_length=1, max_length=80)
     agent_name: str = Field(default="Dragon Counsel", min_length=1, max_length=80)
+    llm_provider: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    llm_model: Optional[str] = Field(default=None, min_length=1, max_length=200)
 
 
 class CreateMobileRoomResponse(BaseModel):

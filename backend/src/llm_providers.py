@@ -77,7 +77,7 @@ AVAILABLE_PROVIDERS: List[Dict[str, Any]] = [
 
 class StoreKeyRequest(BaseModel):
     api_key: str = Field(..., min_length=4)
-    validate: bool = False
+    should_validate: bool = Field(default=False, alias="validate")
 
 
 def get_provider(provider_id: str) -> Optional[Dict[str, Any]]:
@@ -110,6 +110,25 @@ def mask_key(key: str) -> str:
     if len(key) <= 8:
         return "***"
     return f"{key[:4]}...{key[-4:]}"
+
+
+def get_provider_key(provider_id: str, org_id: str = DEFAULT_ORG) -> Optional[str]:
+    data = load_keys(org_id)
+    provider = data.get("providers", {}).get(provider_id)
+    if not provider:
+      return None
+    return provider.get("key")
+
+
+def get_default_provider(org_id: str = DEFAULT_ORG) -> Optional[Dict[str, Any]]:
+    data = load_keys(org_id)
+    provider_id = data.get("default_provider")
+    if not provider_id:
+        return None
+    provider = get_provider(provider_id)
+    if not provider:
+        return None
+    return provider
 
 
 @router.get("/")
